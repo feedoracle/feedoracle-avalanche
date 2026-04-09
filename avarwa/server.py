@@ -4,6 +4,7 @@ Port 7007 | Part of FeedOracle × Avalanche infraBUIDL()
 """
 import sys, json, logging, hashlib
 from datetime import datetime, timezone
+import aiohttp
 sys.path.insert(0, "/root/whitelabel")
 sys.path.insert(0, "/root/rwa_node/mcp")
 from shared.utils.mcp_base import WhitelabelMCPServer
@@ -11,9 +12,39 @@ from shared.utils.mcp_base import WhitelabelMCPServer
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [AvaRWA] %(levelname)s: %(message)s",
     handlers=[logging.StreamHandler(), logging.FileHandler("/root/avalanche/avarwa/avarwa.log", mode="a")])
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PORT_MCP = 7106
 PORT_HEALTH = 7116
+
+
+LLAMA_API = "https://api.llama.fi"
+CG_API = "https://api.coingecko.com/api/v3"
+RWA_CG_IDS = {
+    "BUIDL": "blackrock-usd-institutional-digital-liquidity-fund",
+    "USDY": "ondo-us-dollar-yield",
+    "OUSG": "ondo-short-term-us-government-bond-fund",
+}
+
+async def fetch_rwa_market_data(symbol):
+    """Fetch live market data for RWA token"""
+    cg_id = RWA_CG_IDS.get(symbol)
+    if not cg_id: return None
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.get(f"{CG_API}/coins/{cg_id}",
+                           params={"localization": "false", "tickers": "false", "community_data": "false"},
+                           timeout=aiohttp.ClientTimeout(total=10)) as r:
+                if r.status == 200:
+                    d = await r.json()
+                    md = d.get("market_data", {})
+                    return {
+                        "price_usd": md.get("current_price", {}).get("usd"),
+                        "market_cap": md.get("market_cap", {}).get("usd"),
+                        "total_volume_24h": md.get("total_volume", {}).get("usd"),
+                        "price_change_24h_pct": md.get("price_change_percentage_24h"),
+                    }
+    except: pass
+    return None
 
 # Known RWA tokens on Avalanche
 AVAX_RWA = {
@@ -70,7 +101,11 @@ def _due_diligence(symbol):
 
 async def handle_dd(args):
     symbol = args.get("token_symbol") or args.get("symbol", "BUIDL")
-    return {"schema_version": "1.0", "tool": "avarwa_due_diligence", **_due_diligence(symbol)}
+    result = _due_diligence(symbol)
+    # Enrich with live market data
+    live = await fetch_rwa_market_data(symbol.upper())
+    if live: result["live_market"] = live
+    return {"schema_version": "1.0", "tool": "avarwa_due_diligence", **result}
 
 async def handle_scan(args):
     results = {sym: _due_diligence(sym) for sym in AVAX_RWA}
