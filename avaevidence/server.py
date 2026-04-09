@@ -52,10 +52,10 @@ server = WhitelabelMCPServer(product_name="AvaEvidence", product_slug="avaeviden
                              version=VERSION, port_mcp=PORT_MCP, port_health=PORT_HEALTH)
 
 server.register_tool("avaevidence_anchor", "Anchor evidence hash on Avalanche C-Chain. Returns TX hash and verify URL.",
-    {"evidence_data": {"type": "string"}, "request_id": {"type": "string"}, "evidence_type": {"type": "string"}}, handle_anchor)
+    {"evidence_data": {"type": "string"}, "request_id": {"type": "string"}, "evidence_type": {"type": "string"}}, handle_anchor, credits=0)
 server.register_tool("avaevidence_verify", "Verify if an evidence hash exists on Avalanche C-Chain.",
-    {"evidence_hash": {"type": "string", "description": "SHA-256 hash to verify"}}, handle_verify)
+    {"evidence_hash": {"type": "string", "description": "SHA-256 hash to verify"}}, handle_verify, credits=0)
 server.register_tool("avaevidence_batch", "Batch anchor multiple evidence hashes via Merkle root.",
-    {"evidence_hashes": {"type": "array", "items": {"type": "string"}}}, handle_batch_anchor)
+    {"evidence_hashes": {"type": "array", "items": {"type": "string"}}}, handle_batch_anchor, credits=0)
 
 if __name__ == "__main__": server.run()

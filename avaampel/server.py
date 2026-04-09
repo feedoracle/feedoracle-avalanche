@@ -4,6 +4,7 @@ Port 7009 | Part of FeedOracle × Avalanche infraBUIDL()
 """
 import sys, json, logging, hashlib
 from datetime import datetime, timezone
+import aiohttp
 sys.path.insert(0, "/root/whitelabel")
 sys.path.insert(0, "/root/rwa_node/mcp")
 from shared.utils.mcp_base import WhitelabelMCPServer
@@ -11,7 +12,7 @@ from shared.utils.mcp_base import WhitelabelMCPServer
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [AvaAmpel] %(levelname)s: %(message)s",
     handlers=[logging.StreamHandler(), logging.FileHandler("/root/avalanche/avaampel/avaampel.log", mode="a")])
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PORT_MCP = 7108
 PORT_HEALTH = 7118
 
@@ -39,6 +40,34 @@ AVAX_PROTOCOLS = {
             "stablecoins": ["USDC", "USDt"], "incidents": 0, "oracle": "Chainlink + GMX Oracle",
             "bridges": [], "multisig": "4/6"},
 }
+
+
+LLAMA_API = "https://api.llama.fi"
+PROTOCOL_SLUGS = {
+    "aave": "aave", "benqi": "benqi-lending", "traderjoe": "trader-joe",
+    "pangolin": "pangolin", "gmx": "gmx", "stargate": "stargate"
+}
+
+async def fetch_live_tvl(protocol_id):
+    """Fetch live TVL from DeFiLlama for an Avalanche protocol"""
+    slug = PROTOCOL_SLUGS.get(protocol_id.lower())
+    if not slug: return None
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.get(f"{LLAMA_API}/protocol/{slug}",
+                           timeout=aiohttp.ClientTimeout(total=10)) as r:
+                if r.status == 200:
+                    d = await r.json()
+                    # Find Avalanche chain TVL
+                    chains = d.get("chainTvls", {})
+                    avax_tvl = chains.get("Avalanche", {}).get("tvl", [])
+                    if avax_tvl:
+                        latest = avax_tvl[-1].get("totalLiquidityUSD", 0)
+                        return round(latest, 2)
+                    # Fallback to total
+                    return round(d.get("tvl", [{}])[-1].get("totalLiquidityUSD", 0), 2) if d.get("tvl") else None
+    except: pass
+    return None
 
 # MiCA-compliant stablecoins on Avalanche
 COMPLIANT_STABLES = {"USDC", "EURC", "USDC.e"}
@@ -109,6 +138,10 @@ def _assess_protocol(protocol_id):
 async def handle_assess(args):
     protocol = args.get("protocol", "")
     result = _assess_protocol(protocol)
+    # Enrich with live TVL
+    live_tvl = await fetch_live_tvl(protocol)
+    if live_tvl and isinstance(result, dict) and "name" in result:
+        result["live_tvl_usd"] = live_tvl
     # Clean None recommendations
     if "recommendations" in result:
         result["recommendations"] = [r for r in result["recommendations"] if r]
@@ -148,12 +181,12 @@ async def handle_stablecoin_check(args):
 server = WhitelabelMCPServer(product_name="AvaAmpel", product_slug="avaampel",
                              version=VERSION, port_mcp=PORT_MCP, port_health=PORT_HEALTH)
 server.register_tool("avaampel_assess",
-    "MiCA/DORA regulatory readiness assessment for an Avalanche protocol. Returns traffic-light (GREEN/YELLOW/RED) across 5 dimensions.",
+    "MiCA/DORA regulatory readiness assessment for an Avalanche protocol. Returns traffic-light (GREEN/YELLOW/RED, credits=0) across 5 dimensions.",
     {"protocol": {"type": "string", "description": "Protocol ID (aave, benqi, traderjoe, pangolin, gmx, stargate)"}}, handle_assess)
 server.register_tool("avaampel_dashboard",
-    "Full regulatory readiness dashboard for ALL major Avalanche protocols. Returns traffic-light scores for the entire ecosystem.", {}, handle_dashboard)
+    "Full regulatory readiness dashboard for ALL major Avalanche protocols. Returns traffic-light scores for the entire ecosystem.", {}, handle_dashboard, credits=0)
 server.register_tool("avaampel_stablecoin_check",
     "Check which stablecoins a protocol uses and whether they are MiCA-compliant. Returns action items for non-compliant exposure.",
-    {"protocol": {"type": "string", "description": "Protocol ID"}}, handle_stablecoin_check)
+    {"protocol": {"type": "string", "description": "Protocol ID"}}, handle_stablecoin_check, credits=0)
 
 if __name__ == "__main__": server.run()

@@ -91,11 +91,11 @@ server = WhitelabelMCPServer(product_name="AvaRWA", product_slug="avarwa",
                              version=VERSION, port_mcp=PORT_MCP, port_health=PORT_HEALTH)
 server.register_tool("avarwa_due_diligence",
     "Full due diligence for a tokenized real-world asset on Avalanche. Reserve ratio, issuer assessment, audit status, MiCA classification.",
-    {"token_symbol": {"type": "string", "description": "RWA token symbol (BUIDL, USDY, OUSG, BENJI)"}}, handle_dd)
+    {"token_symbol": {"type": "string", "description": "RWA token symbol (BUIDL, USDY, OUSG, BENJI, credits=0)"}}, handle_dd)
 server.register_tool("avarwa_scan",
-    "Scan ALL known RWA tokens on Avalanche C-Chain. Returns due diligence for every tokenized asset.", {}, handle_scan)
+    "Scan ALL known RWA tokens on Avalanche C-Chain. Returns due diligence for every tokenized asset.", {}, handle_scan, credits=0)
 server.register_tool("avarwa_reserve_proof",
     "ZK-Solvency proof for an RWA token's reserve backing. MiCA Art.36 compliant. Verifies reserve ratio >= 100% without revealing amounts.",
-    {"token_symbol": {"type": "string", "description": "RWA token symbol"}}, handle_reserve_proof)
+    {"token_symbol": {"type": "string", "description": "RWA token symbol"}}, handle_reserve_proof, credits=0)
 
 if __name__ == "__main__": server.run()

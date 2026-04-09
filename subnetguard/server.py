@@ -4,6 +4,7 @@ Port 7005 | THE KILLER PLUGIN — nobody else has this
 """
 import sys, json, logging, hashlib
 from datetime import datetime, timezone
+import aiohttp
 sys.path.insert(0, "/root/whitelabel")
 sys.path.insert(0, "/root/rwa_node/mcp")
 from shared.utils.mcp_base import WhitelabelMCPServer
@@ -11,9 +12,25 @@ from shared.utils.mcp_base import WhitelabelMCPServer
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [SubnetGuard] %(levelname)s: %(message)s",
     handlers=[logging.StreamHandler(), logging.FileHandler("/root/avalanche/subnetguard/subnetguard.log", mode="a")])
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PORT_MCP = 7104
 PORT_HEALTH = 7114
+
+
+AVAX_PCHAIN = "https://api.avax.network/ext/bc/P"
+
+async def fetch_subnet_count():
+    """Fetch live subnet/blockchain count from P-Chain"""
+    try:
+        payload = {"jsonrpc": "2.0", "id": 1, "method": "platform.getBlockchains", "params": {}}
+        async with aiohttp.ClientSession() as s:
+            async with s.post(AVAX_PCHAIN, json=payload, timeout=aiohttp.ClientTimeout(total=15)) as r:
+                if r.status == 200:
+                    d = await r.json()
+                    chains = d.get("result", {}).get("blockchains", [])
+                    return {"total_blockchains": len(chains), "sample": [c.get("name","?") for c in chains[:5]]}
+    except: pass
+    return None
 
 # Known Avalanche Subnets (production would query P-Chain)
 KNOWN_SUBNETS = {
@@ -74,14 +91,19 @@ async def handle_can_interact(args):
     }
 
 async def handle_list(args):
-    return {"subnets": [{"id": k, **_assess_subnet(k)} for k in KNOWN_SUBNETS], "total": len(KNOWN_SUBNETS)}
+    live = await fetch_subnet_count()
+    result = {"subnets": [{"id": k, **_assess_subnet(k)} for k in KNOWN_SUBNETS], 
+              "assessed_subnets": len(KNOWN_SUBNETS)}
+    if live:
+        result["avalanche_network"] = live
+    return result
 
 server = WhitelabelMCPServer(product_name="SubnetGuard", product_slug="subnetguard",
                              version=VERSION, port_mcp=PORT_MCP, port_health=PORT_HEALTH)
 server.register_tool("subnetguard_assess", "Assess compliance of an Avalanche Subnet. Returns compliance passport with risk level and dimension scores.",
-    {"subnet_id": {"type": "string", "description": "Avalanche Subnet ID (e.g. spruce, evergreen, dexalot)"}}, handle_assess)
+    {"subnet_id": {"type": "string", "description": "Avalanche Subnet ID (e.g. spruce, evergreen, dexalot, credits=0)"}}, handle_assess)
 server.register_tool("subnetguard_can_interact", "Can two Avalanche Subnets safely interact? Cross-subnet compliance check.",
-    {"subnet_a": {"type": "string"}, "subnet_b": {"type": "string"}}, handle_can_interact)
-server.register_tool("subnetguard_list", "List all assessed Avalanche Subnets with compliance scores.", {}, handle_list)
+    {"subnet_a": {"type": "string"}, "subnet_b": {"type": "string"}}, handle_can_interact, credits=0)
+server.register_tool("subnetguard_list", "List all assessed Avalanche Subnets with compliance scores.", {}, handle_list, credits=0)
 
 if __name__ == "__main__": server.run()

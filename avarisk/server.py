@@ -4,6 +4,7 @@ Port 7001 | Part of FeedOracle × Avalanche infraBUIDL()
 """
 import sys, json, logging, hashlib, time
 from datetime import datetime, timezone
+import aiohttp
 sys.path.insert(0, "/root/whitelabel")
 sys.path.insert(0, "/root/rwa_node/mcp")
 from shared.utils.mcp_base import WhitelabelMCPServer
@@ -13,7 +14,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [AvaRisk] %(levelnam
 log = logging.getLogger(__name__)
 
 PRODUCT_NAME = "AvaRisk"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PORT_MCP = 7100
 PORT_HEALTH = 7110
 
@@ -27,6 +28,49 @@ AVAX_TOKENS = {
 }
 
 def ts(): return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+AVAX_RPC = "https://api.avax.network/ext/bc/C/rpc"
+CG_API = "https://api.coingecko.com/api/v3"
+
+async def fetch_token_supply(address, decimals=6):
+    """Fetch live totalSupply from C-Chain ERC20 contract"""
+    try:
+        payload = {"jsonrpc": "2.0", "id": 1, "method": "eth_call",
+                   "params": [{"to": address, "data": "0x18160ddd"}, "latest"]}
+        async with aiohttp.ClientSession() as s:
+            async with s.post(AVAX_RPC, json=payload, timeout=aiohttp.ClientTimeout(total=10)) as r:
+                if r.status == 200:
+                    d = await r.json()
+                    raw = int(d.get("result", "0x0"), 16)
+                    return round(raw / (10 ** decimals), 2)
+    except: pass
+    return None
+
+async def fetch_avax_price():
+    """Fetch AVAX price from CoinGecko"""
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.get(f"{CG_API}/simple/price",
+                           params={"ids": "avalanche-2", "vs_currencies": "usd"},
+                           timeout=aiohttp.ClientTimeout(total=10)) as r:
+                if r.status == 200:
+                    d = await r.json()
+                    return d.get("avalanche-2", {}).get("usd")
+    except: pass
+    return None
+
+async def fetch_block_number():
+    """Fetch latest C-Chain block"""
+    try:
+        payload = {"jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": []}
+        async with aiohttp.ClientSession() as s:
+            async with s.post(AVAX_RPC, json=payload, timeout=aiohttp.ClientTimeout(total=10)) as r:
+                if r.status == 200:
+                    d = await r.json()
+                    return int(d.get("result", "0x0"), 16)
+    except: pass
+    return None
+
 
 def _assess_token(symbol):
     """Run institutional risk assessment for a token on Avalanche"""
@@ -97,6 +141,15 @@ def _assess_token(symbol):
 async def handle_assess(args):
     symbol = args.get("token_symbol") or args.get("symbol", "USDC")
     result = _assess_token(symbol)
+    # Enrich with live C-Chain data
+    addr = result.get("avalanche_address")
+    if addr:
+        supply = await fetch_token_supply(addr)
+        if supply: result["live_supply"] = supply
+    block = await fetch_block_number()
+    if block: result["c_chain_block"] = block
+    avax_price = await fetch_avax_price()
+    if avax_price: result["avax_price_usd"] = avax_price
     return {"schema_version": "1.0", "tool": "avarisk_assess", "chain": "avalanche-c", **result}
 
 async def handle_batch_assess(args):
@@ -130,18 +183,18 @@ server = WhitelabelMCPServer(
 
 server.register_tool("avarisk_assess",
     "Institutional risk assessment for a token on Avalanche C-Chain. Returns PASS/WARN/BLOCK with MiCA compliance score, reserve quality, and evidence hash.",
-    {"token_symbol": {"type": "string", "description": "Token symbol (USDC, USDt, EURC, DAI.e)"}},
+    {"token_symbol": {"type": "string", "description": "Token symbol (USDC, USDt, EURC, DAI.e, credits=0)"}},
     handle_assess)
 
 server.register_tool("avarisk_batch",
     "Batch risk assessment for multiple tokens on Avalanche. Useful for DeFi protocols checking collateral eligibility.",
     {"symbols": {"type": "array", "items": {"type": "string"}, "description": "List of token symbols"}},
-    handle_batch_assess)
+    handle_batch_assess, credits=0)
 
 server.register_tool("avarisk_can_use",
     "Simple yes/no: Can an institution use this token on Avalanche? Returns boolean with reason.",
     {"token_symbol": {"type": "string", "description": "Token symbol to check"}},
-    handle_can_institution_use)
+    handle_can_institution_use, credits=0)
 
 if __name__ == "__main__":
     server.run()
