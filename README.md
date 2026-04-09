@@ -130,7 +130,7 @@ FeedOracle is a compliance evidence infrastructure platform providing cryptograp
 - **Ampel Dashboard:** [feedoracle.io/ampel](https://feedoracle.io/ampel/)
 - **Blog Post:** [FeedOracle × Avalanche](https://feedoracle.io/blog/feedoracle-avalanche-infrastructure)
 - **Core MCP:** [feedoracle.io/mcp/](https://feedoracle.io/mcp/)
-- **Total Platform:** 484 MCP tools across 49 servers (44 core + 5 Avalanche)
+- **Total Platform:** 1,229 MCP tools across 103 servers
 
 ## License
 
